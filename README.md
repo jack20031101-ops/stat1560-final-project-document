@@ -68,9 +68,3 @@ Unzip both files into `data/raw/`.
 
 R 4.6 with `dplyr`, `tidyr`, `ggplot2`, `patchwork`, `gt`, `testthat`,
 `mice`, and `survey`.
-
-## AI use
-
-Claude helped with planning, writing, and code review. Codex wrote some
-routine code and tests to my specifications. I checked every line of that
-code and ran it.
