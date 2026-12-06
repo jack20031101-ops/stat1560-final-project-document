@@ -1,0 +1,102 @@
+---
+title: "STAT 1560 Final Project Proposal (Revised): Smoking Status, Depressive Symptoms, and Missing Data in the 2025 NHIS"
+author: "Jack Fei · Individual project"
+date: 2026-12-04
+date-format: long
+format:
+  pdf:
+    geometry: margin=0.9in
+    fontsize: 11pt
+    include-in-header:
+      text: |
+        \usepackage{titling}
+        \setlength{\droptitle}{-6em}
+---
+
+## Research question
+
+**Main question.** Among U.S. adults in 2025, how much more common are elevated depressive symptoms (PHQ-8 $\geq$ 10) among current and former smokers than among never smokers, in percentage points, and how much of that gap remains after adjusting for age, sex, race and ethnicity, region, education, and income?
+
+**Sub-question.** How sensitive is that gap to the way incomplete records are handled (complete case, prorated scores, or multiple imputation), and which method recovers the true gap under missingness that is completely at random (MCAR), at random (MAR), or not at random (MNAR)?
+
+**Why it matters.** A complete-case analysis drops 895 of 24,215 adults (3.7%). Two patterns explain them: 676 left the interview early (*break-off*: smoking status and usually all PHQ-8 items missing), and 219 skipped individual PHQ-8 items, 156 of them only one or two. Because the true gap is unknown in the real data, a simulation is needed to see which method to trust; its results decide which real-data estimate I report.
+
+## Data
+
+I use the 2025 NHIS Sample Adult file (24,215 adults; PHQ-8, smoking status `SMKCIGST_A`, covariates, and design variables `WTFA_A`, `PSTRAT`, `PPSU`) and the Adult Income file (10 imputed income-to-poverty ratios per adult). Data cleaning is done beforehand in a separate script and is not part of the project: it recodes nonresponse to `NA`, rescales items to 0–3, and saves `data/analysis.rds` and the income imputations. The data stay out of GitHub, and the README gives the download link.
+
+Under complete case the depression sample has 23,320 adults, under prorating 23,476, and under multiple imputation all 24,215. The **simulation population** is the adults with complete smoking status, PHQ-8 items, and covariates; it acts as the truth.
+
+## Simulation study
+
+I follow the four steps of the textbook's simulation case study (Ch. 19).
+
+**Step 1: Data generation, parameters, methods, and metrics.** Each simulation draws n = 2,000 adults from the population without replacement and imposes missingness. Break-offs remove smoking status and all PHQ-8 items; skipped items remove one, two, or more items in the observed proportions (133 : 23 : 63); the two keep the observed 3:1 ratio. Under MCAR everyone has the same probability; under MAR it depends on age and education; under MNAR it rises with the adult's own PHQ-8 total. `calibrate_intercept()` uses `uniroot()` so each setting hits its target rate. The parameters are the mechanism (MCAR, MAR, MNAR) and the rate of incomplete records (4%, close to the real data, 15%, and 30%): 9 settings × 200 repetitions.
+
+Three methods are applied to the same incomplete sample:
+
+1.  *Complete case*: drop any adult with missing smoking status or PHQ-8 items.
+2.  *Prorating*: if one or two items are missing, score the scale as the mean of the answered items × 8.
+3.  *Multiple imputation*: `mice` imputes smoking status (`polyreg`) and items (`pmm`), m = 5, pooled with my own `pool_rubin()`.
+
+The estimate is the adjusted percentage-point gap from a logistic regression (Ch. 14): set everyone to current smoker, then to never smoker, and average the difference in predicted probabilities. Its SE uses the delta method (`gap_delta_se()`); I also report the odds ratio. For each method, `get_metrics()` records the estimate, SE, whether the 95% CI covers the truth, and the run time from `Sys.time()`. Across repetitions I compute bias, empirical SE, RMSE, coverage, and Monte Carlo SEs.
+
+**Step 2: Outlining the approach.** As in Ch. 19, one function runs one simulation, loops over the methods, uses a shared metrics function, and returns a named vector (one row of the results file):
+
+```         
+missing_sim(params, pop, truth, seed = NULL)     one simulation -> one row
+  simulate_data(pop, n, mechanism, rate)         sample + impose_missing()
+  for method in cc, prorate, mi:
+    handle_missing(df, method, m)                list of complete data sets
+    estimate_gap() on each data set              gap, SE, log OR, SE
+    pool_rubin(est, se)                          pooled estimate and SE
+    get_metrics(pooled, truth, start)            est, SE, covered, seconds
+  return c(params, cc_gap, cc_gapSE, ..., mi_sec)
+```
+
+`handle_missing()` always returns a list of complete data sets (one for complete case and prorating, m for imputation), so every method goes through the same downstream code.
+
+**Step 3: Running the simulation.** As in Ch. 19.3, every combination of parameters is a row of a grid, and `apply()` runs one simulation per row. The mechanism is coded 1–3 because `apply()` works on a numeric matrix.
+
+``` r
+param_grid <- expand.grid(mechanism = 1:3, rate = c(0.04, 0.15, 0.30),
+                          n = 2000, iter = 1:200) |> as.matrix()
+results <- apply(param_grid, 1, missing_sim, pop = pop, truth = truth) |> t()
+results <- as.data.frame(results) |>
+  pivot_longer(starts_with(c("cc_", "prorate_", "mi_")),
+               names_to = c("method", ".value"), names_sep = "_")
+```
+
+If the 1,800 runs are too slow, I will use `parallel::mclapply()` (Ch. 20).
+
+**Step 4: Summarizing results.** `summarize_sim()` uses `group_by()` and `summarize()` to give each metric by method, mechanism, and rate, shown as a `gt` table. Like the textbook's `generate_plot()`, `plot_sim()` plots a metric against the rate, colored by method, with one panel per mechanism, combined with `patchwork`. I expect all methods to be unbiased under MCAR, prorating and imputation to mainly lower the SE under MAR, and every method to be biased under MNAR, by an amount that grows with the rate.
+
+## Real-data analysis
+
+For each of the 10 income imputations, I join income with `add_income()`, apply the three methods with `handle_missing()`, and fit survey-weighted models with `svyglm()` through `estimate_gap(design = ...)`; the gap's SE comes from bootstrap replicate weights. `pool_rubin()` combines the 10 results. I report weighted prevalence by smoking group and a table and forest plot of the gap for 3 methods × 2 outcomes.
+
+## Functions and structure
+
+| Script | Functions |
+|------------------------------------|------------------------------------|
+| `01_missing.R` | `describe_missing()`, `calibrate_intercept()`, `impose_missing()`, `score_scale()`, `handle_missing()` |
+| `02_estimate.R` | `predicted_diff()`, `gap_delta_se()`, `estimate_gap(df, outcome, covars, design = NULL)`, `pool_rubin()` |
+| `03_simulation.R` | `get_truth()`, `simulate_data()`, `get_metrics()`, `missing_sim()`, `summarize_sim()`, `plot_sim()` |
+| `04_real.R` | `add_income()`, `make_design()`, `run_real_analysis()` |
+
+Two run scripts call these functions: `run_simulation.R` and `run_real_analysis.R`. Settings live in `config.R`, results are saved as CSV in `results/`, and each function has a roxygen header and input checks.
+
+**Testing.** Each function has `testthat` tests on small hand-made data with known answers. For example, `score_scale()` prorates exactly two missing items but not three; `pool_rubin()` matches a hand calculation and `mice::pool.scalar()`; `predicted_diff()` without covariates equals the raw difference in proportions; and `handle_missing()` never changes observed values. With a missingness rate of 0, all three methods must give the same answer, and complete case under MCAR must show no bias and about 95% coverage. A failure there means a bug in the code, not a weakness of the method.
+
+## Timeline
+
+| Dates | Work |
+|------------------------------------|------------------------------------|
+| Dec 4–5 | Submit this proposal; finish the data preparation script; report the size of the simulation population |
+| Dec 5–7 | `01_missing.R` and `02_estimate.R` with their tests |
+| Dec 8–9 | `03_simulation.R`; test run on a small grid (`iter = 1:2`) and timing; start the full run overnight |
+| Dec 10–11 | `04_real.R` and the real-data analysis; summary tables and plots |
+| Dec 12 | Code Review due: code, tests, and a diagram of inputs and outputs |
+| Dec 13–15 | Revise after the code review; Quarto report, README, and presentation; submit by Dec 15, 11:59 pm |
+
+I will commit to GitHub after each function and its tests, so the history shows how the pipeline was built.
