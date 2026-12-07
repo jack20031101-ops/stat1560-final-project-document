@@ -34,8 +34,8 @@ timeline is finished.
 | Path | Contents | Status |
 |---|---|---|
 | `proposal_v2.qmd`, `proposal_v2.pdf` | Revised proposal | Done |
-| `R/01_missing.R` | Describe, impose, and handle missing data | Planned |
-| `R/02_estimate.R` | Adjusted gap, delta-method SE, Rubin's rules | Planned |
+| `R/01_missing.R` | Describe, impose, and handle missing data | Done |
+| `R/02_estimate.R` | Adjusted gap, delta-method SE, Rubin's rules | Done|
 | `R/03_simulation.R` | Simulation functions (Ch. 19 structure) | Planned |
 | `R/04_real.R` | Survey-weighted real-data analysis | Planned |
 | `tests/` | `testthat` tests for every function | Planned |
