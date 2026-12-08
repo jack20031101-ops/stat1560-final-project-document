@@ -14,6 +14,12 @@ score_scale <- function(items, method = c("complete", "prorate"), max_missing = 
   total
 }
 
+calibrate_intercept <- function(lin_pred, target) {
+  stopifnot(is.numeric(lin_pred), !anyNA(lin_pred), target > 0, target < 1)
+  f <- function(a) mean(stats::plogis(a + lin_pred)) - target
+  stats::uniroot(f, interval = c(-30, 30), tol = 1e-10)$root
+}
+
 impose_missing <- function(df, mechanism, rate, items = paste0("phq", 1:8),
                            breakoff_share = 0.75,
                            skip_probs = default_skip_probs(length(items)),
